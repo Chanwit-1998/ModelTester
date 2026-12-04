@@ -12,8 +12,8 @@ android {
         applicationId = "com.modeltester.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -47,6 +47,8 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    // ไม่ใช้ externalNativeBuild แล้ว เพราะใช้ prebuilt binary
 }
 
 dependencies {

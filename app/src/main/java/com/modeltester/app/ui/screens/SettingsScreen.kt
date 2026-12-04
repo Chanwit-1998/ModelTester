@@ -32,7 +32,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.modeltester.app.native.LlamaBridge
 import com.modeltester.app.util.ModelPreferences
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 @Composable
 fun SettingsScreen() {
@@ -44,25 +48,44 @@ fun SettingsScreen() {
     var modelPath by remember { mutableStateOf(prefs.modelPath) }
     var threads by remember { mutableStateOf(prefs.threads.toString()) }
     var contextSize by remember { mutableStateOf(prefs.contextSize.toString()) }
-    var nativeVersion by remember { mutableStateOf("กำลังโหลด...") }
+    var nativeVersion by remember { mutableStateOf("กำลังเตรียม...") }
+    var statusMsg by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        nativeVersion = try {
-            LlamaBridge.getVersion()
-        } catch (e: Exception) {
-            "Native ยังไม่พร้อม: ${e.message}"
+        withContext(Dispatchers.IO) {
+            val ok = LlamaBridge.ensureBinaries(context)
+            nativeVersion = if (ok) LlamaBridge.getVersion() else "Binary ยังไม่พร้อม"
         }
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) {
-            val pathDisplay = uri.toString()
-            modelPath = pathDisplay
-            prefs.modelPath = pathDisplay
-            scope.launch {
-                snackbarHostState.showSnackbar("เลือกไฟล์แล้ว")
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            statusMsg = "กำลังนำเข้าโมเดล..."
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val modelsDir = File(context.filesDir, "models")
+                    if (!modelsDir.exists()) modelsDir.mkdirs()
+                    val name = "model_${System.currentTimeMillis()}.gguf"
+                    val dest = File(modelsDir, name)
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(dest).use { output -> input.copyTo(output) }
+                    }
+                    dest.absolutePath
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (result != null) {
+                modelPath = result
+                prefs.modelPath = result
+                statusMsg = "นำเข้าโมเดลสำเร็จ"
+                snackbarHostState.showSnackbar("นำเข้าโมเดลเรียบร้อย")
+            } else {
+                statusMsg = "นำเข้าไม่สำเร็จ"
+                snackbarHostState.showSnackbar("นำเข้าโมเดลล้มเหลว")
             }
         }
     }
@@ -82,33 +105,39 @@ fun SettingsScreen() {
 
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Native: $nativeVersion",
+            text = "Engine: $nativeVersion",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (statusMsg.isNotEmpty()) {
+            Text(
+                text = statusMsg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("พาธโมเดล GGUF", fontWeight = FontWeight.SemiBold)
+                Text("โมเดล GGUF", fontWeight = FontWeight.SemiBold)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
-                    value = modelPath,
-                    onValueChange = { modelPath = it },
+                    value = modelPath.ifEmpty { "ยังไม่ได้เลือกโมเดล" },
+                    onValueChange = {},
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("ยังไม่ได้เลือกไฟล์") },
-                    singleLine = true,
-                    readOnly = true
+                    readOnly = true,
+                    singleLine = true
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = {
-                        filePickerLauncher.launch(arrayOf("*/*", "application/octet-stream"))
+                        filePickerLauncher.launch(arrayOf("*/*"))
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("เลือกไฟล์ .gguf")
+                    Text("นำเข้าไฟล์ .gguf")
                 }
             }
         }
